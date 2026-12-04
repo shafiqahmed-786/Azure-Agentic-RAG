@@ -1,0 +1,65 @@
+# templates/aks-deploy.yml — JOBS template: roll a new image into AKS.
+# Assumes the cluster already has the ragstudio-backend Deployment (created
+# by a first `kubectl apply -f k8s/` or the aks profile's bootstrap step).
+# The kubelet identity pulls the image with AcrPull (see modules/aks.bicep);
+# no registry password is used anywhere.
+#
+# ROLLBACK (manual, run from the Azure CLI after a failed rollout):
+#   az aks get-credentials --name <cluster> --resource-group <rg> --overwrite-existing
+#   kubectl rollout undo deployment/ragstudio-backend
+#   kubectl rollout status deployment/ragstudio-backend
+#   Re-run the health check step below to confirm recovery.
+parameters:
+  - name: environment
+    type: string
+  - name: clusterName
+    type: string
+  - name: resourceGroup
+    type: string
+  - name: image
+    type: string
+  - name: namespace
+    type: string
+    default: default
+
+jobs:
+  - job: AksDeploy
+    displayName: Deploy to AKS (${{ parameters.environment }})
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - task: AzureCLI@2
+        displayName: Roll out new image
+        inputs:
+          azureSubscription: '$(azureServiceConnection)'
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            az aks get-credentials --name ${{ parameters.clusterName }} \
+              --resource-group ${{ parameters.resourceGroup }} --overwrite-existing
+            kubectl set image deployment/ragstudio-backend \
+              backend=${{ parameters.image }} \
+              --namespace ${{ parameters.namespace }} --record
+            kubectl rollout status deployment/ragstudio-backend \
+              --namespace ${{ parameters.namespace }} --timeout=10m
+
+      - script: |
+          set -e
+          svc=$(kubectl get svc ragstudio-backend --namespace ${{ parameters.namespace }} \
+            -o jsonpath='{.status.loadBalancer.ingress[0].ip}' 2>/dev/null || true)
+          if [ -z "$svc" ]; then
+            echo "No LoadBalancer IP found for ragstudio-backend; skipping HTTP health check (rollout status above is the gate)"
+            exit 0
+          fi
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "http://$svc/health" || true)
+            if [ "$code" = "200" ]; then
+              echo "Health check passed (HTTP 200)"
+              exit 0
+            fi
+            echo "Attempt $i: /health returned $code; retrying in 10s..."
+            sleep 10
+          done
+          echo "Health check FAILED — see rollback instructions in templates/aks-deploy.yml"
+          exit 1
+        displayName: Health check (GET /health via LoadBalancer, up to 5 min)

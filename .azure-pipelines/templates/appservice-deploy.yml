@@ -1,0 +1,49 @@
+# templates/appservice-deploy.yml — STEPS template: zip-deploy the backend
+# to an App Service, then health-check /health until it answers 200.
+# Secrets are App Service app settings backed by Key Vault references (set
+# by the Bicep deployment); this template sets no secret values.
+#
+# ROLLBACK (manual, run from the Azure CLI after a failed deploy):
+#   1. List deployments:  az webapp deployment list --name <app> --resource-group <rg>
+#   2. Redeploy the previous good build's backend-drop.zip from Azure DevOps:
+#      az webapp deploy --name <app> --resource-group <rg> \
+#        --src-path backend-drop.zip --type zip
+#   3. Or swap slots back if you deploy to a staging slot first:
+#      az webapp deployment slot swap --name <app> --resource-group <rg> \
+#        --slot staging --target-slot production
+#   4. Re-run the health check below to confirm recovery.
+parameters:
+  - name: environment
+    type: string
+  - name: appName
+    type: string
+  - name: artifactPath
+    type: string
+
+steps:
+  - task: AzureCLI@2
+    displayName: Deploy backend to ${{ parameters.environment }} (${{ parameters.appName }})
+    inputs:
+      azureSubscription: '$(azureServiceConnection)'
+      scriptType: bash
+      scriptLocation: inlineScript
+      inlineScript: |
+        az webapp deploy --name ${{ parameters.appName }} \
+          --resource-group "rg-${{ parameters.environment }}" \
+          --src-path "${{ parameters.artifactPath }}/backend-drop.zip" \
+          --type zip
+
+  - script: |
+      set -e
+      for i in $(seq 1 30); do
+        code=$(curl -s -o /dev/null -w '%{http_code}' https://${{ parameters.appName }}.azurewebsites.net/health || true)
+        if [ "$code" = "200" ]; then
+          echo "Health check passed (HTTP 200) after $i attempt(s)"
+          exit 0
+        fi
+        echo "Attempt $i: /health returned $code; retrying in 10s..."
+        sleep 10
+      done
+      echo "Health check FAILED after 30 attempts — see rollback instructions in templates/appservice-deploy.yml"
+      exit 1
+    displayName: Health check (GET /health, up to 5 min)

@@ -1,0 +1,40 @@
+# templates/security-scan.yml — secret scan + dependency audit + container scan.
+# The secret scanner is the repo's own scripts/security/scan_secrets.py; it
+# exits 1 on any critical finding and never prints secret values. Its own
+# test file (scripts/security/test_scan_secrets.py) holds synthetic FAKE*
+# fixtures by design and is the only exclusion — see the scanner docstring.
+jobs:
+  - job: SecurityScan
+    displayName: Security scan
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+
+      - task: UsePythonVersion@0
+        displayName: Use Python $(pythonVersion)
+        inputs:
+          versionSpec: '$(pythonVersion)'
+
+      - script: |
+          python scripts/security/scan_secrets.py --path . \
+            --exclude 'scripts/security/test_scan_secrets.py'
+        displayName: Secret scan (repo scanner, fail on critical)
+
+      - script: |
+          python -m pip install --upgrade pip
+          pip install pip-audit
+          pip-audit -r platform/backend/requirements.txt
+        displayName: Backend dependency audit (pip-audit)
+
+      - script: |
+          cd platform/frontend
+          npm ci --ignore-scripts
+          npm audit --audit-level=high
+        displayName: Frontend dependency audit (npm audit, high+)
+
+      - script: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sh -s -- -b /usr/local/bin v0.55.0
+          trivy fs --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed .
+        displayName: Container/filesystem scan (Trivy, HIGH/CRITICAL)

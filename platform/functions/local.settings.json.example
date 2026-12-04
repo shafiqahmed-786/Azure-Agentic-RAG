@@ -1,0 +1,11 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "<STORAGE_CONNECTION_STRING_PLACEHOLDER>",
+    "ServiceBusConnection": "<SERVICE_BUS_CONNECTION_STRING_PLACEHOLDER>",
+    "FUNCTIONS_WORKER_RUNTIME": "python",
+    "BACKEND_PATH": "<PATH_TO_PLATFORM_BACKEND_PLACEHOLDER>",
+    "DEDUPE_PATH": "/tmp/rag-studio-dedupe.json",
+    "APPLICATIONINSIGHTS_CONNECTION_STRING": ""
+  }
+}

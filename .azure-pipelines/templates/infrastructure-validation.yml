@@ -1,0 +1,47 @@
+# templates/infrastructure-validation.yml — Bicep compile + structural checks.
+# `az bicep build` is the real compiler check. The offline structural
+# validator (infra/azure/validate_bicep.py) runs first so PRs fail fast even
+# if the Bicep CLI is unavailable. What-If needs a live service connection,
+# so it runs only when $(runWhatIf) is 'true' and is skipped for fork PRs.
+jobs:
+  - job: InfraValidation
+    displayName: Infrastructure validation
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+
+      - task: UsePythonVersion@0
+        displayName: Use Python $(pythonVersion)
+        inputs:
+          versionSpec: '$(pythonVersion)'
+
+      - script: |
+          python infra/azure/validate_bicep.py
+        displayName: Structural validation (offline)
+
+      - task: AzureCLI@2
+        displayName: Compile all Bicep files (az bicep build)
+        inputs:
+          azureSubscription: '$(azureServiceConnection)'
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            az bicep install
+            for f in infra/azure/main.bicep infra/azure/modules/*.bicep; do
+              echo "Compiling $f"
+              az bicep build --file "$f" --stdout > /dev/null
+            done
+
+      - task: AzureCLI@2
+        displayName: What-If (dev profile, gated on auth)
+        condition: and(succeeded(), eq(variables['runWhatIf'], 'true'))
+        inputs:
+          azureSubscription: '$(azureServiceConnection)'
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            az deployment sub what-if --location $(azureLocation) \
+              --template-file infra/azure/main.bicep \
+              --parameters infra/azure/main.bicepparam.example \
+              --parameters postgresAdminPassword="$(postgresAdminPassword)"

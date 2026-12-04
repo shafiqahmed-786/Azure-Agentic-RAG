@@ -1,0 +1,4 @@
+# Azure Functions (Python v2) — ingestion triggers only.
+azure-functions==1.21.0
+# Shared backend logic is imported from ../backend (see function_app.py);
+# its own requirements live in platform/backend/requirements.txt.

@@ -1,0 +1,90 @@
+# .gitignore — Agentic RAG Studio (Enterprise Edition)
+# Merges the upstream .gitignore (preserved verbatim at .gitignore.upstream)
+# with the ignores this edition needs. Do NOT delete .gitignore.upstream.
+
+# --- secrets & environment (most important) ---
+.env
+.env.*
+!.env.example
+credentials.env
+*.pem
+*.key
+*.p12
+
+# --- upstream entries (from .gitignore.upstream) ---
+.amlignore
+.zip
+.chroma/
+.ipynb_checkpoints/
+.ipynb_aml_checkpoints/
+__pycache__/
+common/__pycache__/
+.streamlit/
+*.amltmp
+*.amltemp
+.azure/
+.vscode/
+infra/target/
+**/__pycache__/
+
+# --- python ---
+.venv/
+venv/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+alembic/versions/__pycache__/
+
+# --- node / next.js ---
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+
+# --- databases & volumes (local data, never commit) ---
+*.db
+*.sqlite
+*.sqlite3
+pgdata/
+redisdata/
+uploads/
+data/uploads/
+volumes/
+
+# --- os / editor ---
+.DS_Store
+Thumbs.db
+.idea/
+*.swp
+*.swo
+
+# --- V2 hardening (added 2026-12-04; scanner: scripts/security/scan_secrets.py) ---
+# Anything that can hold a credential stays out of the repo, even by accident.
+.env.local
+.env*.local
+*.pfx
+*.secret
+*.keytab
+secrets/
+id_rsa*
+id_ecdsa*
+id_ed25519*
+*.kdbx
+# A filled-in Bicep parameter file must never be committed (secure params
+# such as postgresAdminPassword are supplied at deploy time from Key Vault).
+# The checked-in profile files (profile-*.bicepparam, main.bicepparam.example)
+# contain no secret values and are meant to be committed.
+infra/azure/main.bicepparam
+
+# --- misc ---
+*.log
+*.tmp
+temp_audio_play.wav

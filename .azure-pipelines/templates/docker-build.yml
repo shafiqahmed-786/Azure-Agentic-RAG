@@ -1,0 +1,49 @@
+# templates/docker-build.yml — build backend + frontend images, push to ACR.
+# Images are the deployable units for the aks profile; the App Service CD
+# path uses the zip artifact instead (see appservice-deploy.yml).
+# Login is via the Workload Identity Federation service connection
+# (az acr login --name), never a registry password (ACR admin user is off).
+parameters:
+  - name: acrName
+    type: string
+  - name: imageTag
+    type: string
+    default: '$(Build.BuildId)'
+
+jobs:
+  - job: DockerBuild
+    displayName: Build & push container images
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+
+      - task: AzureCLI@2
+        displayName: Log in to ACR
+        inputs:
+          azureSubscription: '$(azureServiceConnection)'
+          scriptType: bash
+          scriptLocation: inlineScript
+          inlineScript: |
+            az acr login --name ${{ parameters.acrName }}
+
+      - script: |
+          docker build -t ${{ parameters.acrName }}.azurecr.io/ragstudio-backend:${{ parameters.imageTag }} \
+            -f platform/backend/Dockerfile platform/backend
+          docker build -t ${{ parameters.acrName }}.azurecr.io/ragstudio-frontend:${{ parameters.imageTag }} \
+            -f platform/frontend/Dockerfile platform/frontend
+        displayName: Build backend + frontend images
+
+      - script: |
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sh -s -- -b /usr/local/bin v0.55.0
+          trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+            ${{ parameters.acrName }}.azurecr.io/ragstudio-backend:${{ parameters.imageTag }}
+          trivy image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed \
+            ${{ parameters.acrName }}.azurecr.io/ragstudio-frontend:${{ parameters.imageTag }}
+        displayName: Scan images (Trivy, HIGH/CRITICAL)
+
+      - script: |
+          docker push ${{ parameters.acrName }}.azurecr.io/ragstudio-backend:${{ parameters.imageTag }}
+          docker push ${{ parameters.acrName }}.azurecr.io/ragstudio-frontend:${{ parameters.imageTag }}
+        displayName: Push images to ACR

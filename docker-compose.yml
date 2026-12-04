@@ -1,0 +1,111 @@
+# docker-compose.yml — Agentic RAG Studio (Enterprise Edition)
+#
+# NOT VERIFIED BY RUNNING DOCKER: Docker is not available in the build
+# environment, so this file was written from the service contract and has
+# NOT been executed here. Validate with `docker compose config` and a first
+# `docker compose up --build` on a machine with Docker before trusting it.
+#
+# Services: frontend (3000) -> backend (8000) -> postgres+pgvector, redis.
+# The worker reuses the backend image and runs an RQ worker for ingestion.
+# Database credentials come from .env (POSTGRES_USER / POSTGRES_PASSWORD /
+# POSTGRES_DB); the `:-rag` fallbacks below are LOCAL-DEV-ONLY defaults.
+# Change them in .env before any non-local use.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ragstudio-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-rag}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-rag}
+      POSTGRES_DB: ${POSTGRES_DB:-ragstudio}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rag -d ragstudio"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    container_name: ragstudio-redis
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ./platform/backend
+      dockerfile: Dockerfile
+    container_name: ragstudio-backend
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD:-rag}@postgres:5432/${POSTGRES_DB:-ragstudio}
+      REDIS_URL: redis://redis:6379/0
+    ports:
+      - "8000:8000"
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: ./platform/backend
+      dockerfile: Dockerfile
+    container_name: ragstudio-worker
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-rag}:${POSTGRES_PASSWORD:-rag}@postgres:5432/${POSTGRES_DB:-ragstudio}
+      REDIS_URL: redis://redis:6379/0
+    volumes:
+      - uploads:/data/uploads
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # RQ worker for background ingestion jobs. Queue names must match RQ_QUEUES in .env.
+    command: rq worker --url redis://redis:6379/0 default ingestion
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./platform/frontend
+      dockerfile: Dockerfile
+    container_name: ragstudio-frontend
+    environment:
+      NEXT_PUBLIC_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
+  uploads:

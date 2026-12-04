@@ -1,0 +1,26 @@
+{
+  "name": "sklearn-demo-20rows",
+  "properties": {
+    "experimentName": "rag-studio-demo",
+    "jobType": "Command",
+    "computeId": "cpu-cluster",
+    "command": "python train.py --data ${{inputs.data}} --output ${{outputs.model}}",
+    "environmentId": "azureml:AzureML-sklearn-1.0-ubuntu20.04-py38-cpu:1",
+    "inputs": {
+      "data": {
+        "type": "uri_file",
+        "path": "azureml://datastores/workspaceblobstore/paths/demo/azure_ml_demo_dataset.csv"
+      }
+    },
+    "outputs": {
+      "model": {
+        "type": "uri_folder"
+      }
+    },
+    "tags": {
+      "demo": "true",
+      "rows": "20",
+      "note": "DEMO ONLY: synthetic 20-row dataset; no trained model and no live Azure ML endpoint are implied."
+    }
+  }
+}

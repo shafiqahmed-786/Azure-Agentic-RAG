@@ -1,0 +1,145 @@
+# azure-pipelines.yml — Agentic RAG Studio (Enterprise Azure Edition).
+#
+# CI on every PR and push to main; CD Dev -> Staging -> Production.
+# Approvals are enforced by Azure DevOps *environments* (Staging, Production):
+# add approvers in Project Settings -> Environments, not in this file.
+#
+# AUTHENTICATION — workload identity federation only. Create ONE service
+# connection per environment in Azure DevOps (type: Azure Resource Manager,
+# authentication: Workload Identity Federation) and set the names below.
+# There are NO passwords, client secrets or long-lived credentials in any
+# pipeline file. Secrets reach jobs only through Key Vault variable groups.
+#
+# VARIABLE GROUPS (create in Azure DevOps -> Pipelines -> Library, each
+# linked to the matching Key Vault):
+#   ragstudio-dev-kv, ragstudio-staging-kv, ragstudio-prod-kv
+# Each group must contain: postgresAdminPassword, sqlAdminPassword (when the
+# Azure SQL toggle is on), secretKey. They are referenced as $(...) variables
+# and are never echoed.
+#
+# AKS: the aks profile deploys containers, not zip packages. Add a stage
+# using templates/aks-deploy.yml (see the commented stage at the bottom) and
+# point it at the image built by templates/docker-build.yml.
+#
+# ROLLBACK — see templates/appservice-deploy.yml and templates/aks-deploy.yml.
+# In short: redeploy the previous build's artifact (retained in Azure
+# DevOps), or swap the deployment slot back. Health checks gate every stage.
+
+trigger:
+  branches:
+    include:
+      - main
+  paths:
+    exclude:
+      - docs/**
+
+pr:
+  branches:
+    include:
+      - main
+
+variables:
+  # Name of the Workload Identity Federation service connection. Must match
+  # the connection created in this Azure DevOps project.
+  - name: azureServiceConnection
+    value: ragstudio-wif
+  - name: azureLocation
+    value: eastus
+  - name: pythonVersion
+    value: '3.12'
+  - name: nodeVersion
+    value: '20.x'
+  # What-If runs only when a service connection is available (it is skipped
+  # for fork PRs without one). Set to 'false' to skip it explicitly.
+  - name: runWhatIf
+    value: 'true'
+
+stages:
+  # ------------------------------------------------------------------ Build
+  - stage: Build
+    displayName: Build & validate
+    jobs:
+      - template: templates/backend-ci.yml
+      - template: templates/frontend-ci.yml
+      - template: templates/security-scan.yml
+      - template: templates/infrastructure-validation.yml
+      - template: templates/docker-build.yml
+        parameters:
+          acrName: 'ragdevacr' # override per environment; see README
+          imageTag: '$(Build.BuildId)'
+
+  # -------------------------------------------------------------------- Dev
+  - stage: DeployDev
+    displayName: Deploy to Dev
+    dependsOn: Build
+    condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+    variables:
+      - group: ragstudio-dev-kv
+    jobs:
+      - job: DeployDevApp
+        displayName: Deploy backend to Dev App Service
+        pool:
+          vmImage: ubuntu-latest
+        steps:
+          - template: templates/appservice-deploy.yml
+            parameters:
+              environment: dev
+              appName: 'rag-dev-app'
+              artifactPath: '$(Pipeline.Workspace)/backend-drop'
+
+  # ---------------------------------------------------------------- Staging
+  - stage: DeployStaging
+    displayName: Deploy to Staging
+    dependsOn: DeployDev
+    condition: succeeded()
+    variables:
+      - group: ragstudio-staging-kv
+    jobs:
+      - deployment: DeployStaging
+        displayName: Deploy to Staging
+        environment: Staging # approval configured on the environment
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: templates/appservice-deploy.yml
+                  parameters:
+                    environment: staging
+                    appName: 'rag-staging-app'
+                    artifactPath: '$(Pipeline.Workspace)/backend-drop'
+
+  # ------------------------------------------------------------- Production
+  - stage: DeployProduction
+    displayName: Deploy to Production
+    dependsOn: DeployStaging
+    condition: succeeded()
+    variables:
+      - group: ragstudio-prod-kv
+    jobs:
+      - deployment: DeployProduction
+        displayName: Deploy to Production
+        environment: Production # approval configured on the environment
+        strategy:
+          runOnce:
+            deploy:
+              steps:
+                - template: templates/appservice-deploy.yml
+                  parameters:
+                    environment: production
+                    appName: 'rag-prod-app'
+                    artifactPath: '$(Pipeline.Workspace)/backend-drop'
+
+  # -------------------------------------------------------------------- AKS
+  # Uncomment to deploy the aks profile (containers) instead of zip deploy.
+  # The image tag must match the one built by templates/docker-build.yml.
+  # - stage: DeployAks
+  #   displayName: Deploy to AKS
+  #   dependsOn: Build
+  #   condition: and(succeeded(), eq(variables['Build.SourceBranch'], 'refs/heads/main'))
+  #   jobs:
+  #     - template: templates/aks-deploy.yml
+  #       parameters:
+  #         environment: aks
+  #         clusterName: 'rag-aks-cluster'
+  #         resourceGroup: 'rg-aks'
+  #         image: 'ragdevacr.azurecr.io/ragstudio-backend:$(Build.BuildId)'

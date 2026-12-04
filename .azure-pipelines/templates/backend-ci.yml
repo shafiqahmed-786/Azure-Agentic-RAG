@@ -1,0 +1,67 @@
+# templates/backend-ci.yml — backend CI (FastAPI, platform/backend).
+# Steps mirror the repo layout: requirements at platform/backend/requirements.txt,
+# tests at platform/backend/tests, pytest config in platform/backend/pytest.ini.
+# Typecheck: mypy if installed, else py_compile (stdlib, always available).
+# Lint: ruff if installed, else flake8, else pyflakes — the step fails only
+# when a linter is present and reports errors.
+jobs:
+  - job: BackendCI
+    displayName: Backend CI
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+
+      - task: UsePythonVersion@0
+        displayName: Use Python $(pythonVersion)
+        inputs:
+          versionSpec: '$(pythonVersion)'
+
+      - script: |
+          python -m pip install --upgrade pip
+          pip install -r platform/backend/requirements.txt
+          pip install pip-audit
+        displayName: Install backend dependencies
+
+      - script: |
+          cd platform/backend
+          if python -m mypy --version >/dev/null 2>&1; then
+            python -m mypy app --ignore-missing-imports
+          else
+            echo "mypy not installed; falling back to py_compile typecheck"
+            python -m compileall -q app
+          fi
+        displayName: Typecheck (mypy, else py_compile)
+
+      - script: |
+          cd platform/backend
+          if command -v ruff >/dev/null 2>&1; then
+            ruff check . && ruff format --check .
+          elif python -m flake8 --version >/dev/null 2>&1; then
+            python -m flake8 app tests
+          elif python -m pyflakes --version >/dev/null 2>&1; then
+            python -m pyflakes app tests
+          else
+            echo "no linter installed (ruff/flake8/pyflakes); skipping lint"
+          fi
+        displayName: Lint (ruff, else flake8, else pyflakes)
+
+      - script: |
+          cd platform/backend
+          python -m pytest -q
+        displayName: Run backend pytest suite
+
+      - script: |
+          pip-audit -r platform/backend/requirements.txt
+        displayName: Dependency audit (pip-audit)
+
+      - script: |
+          cd platform/backend
+          python -m zipfile -c $(Pipeline.Workspace)/backend-drop.zip app alembic alembic.ini requirements.txt run_worker.py
+          mkdir -p $(Pipeline.Workspace)/backend-drop
+          cp $(Pipeline.Workspace)/backend-drop.zip $(Pipeline.Workspace)/backend-drop/
+        displayName: Package backend artifact
+
+      - publish: $(Pipeline.Workspace)/backend-drop
+        artifact: backend-drop
+        displayName: Publish backend artifact

@@ -1,0 +1,39 @@
+# templates/frontend-ci.yml — frontend CI (Next.js, platform/frontend).
+# Scripts match platform/frontend/package.json exactly:
+#   typecheck = tsc --noEmit, lint = next lint, build = next build.
+jobs:
+  - job: FrontendCI
+    displayName: Frontend CI
+    pool:
+      vmImage: ubuntu-latest
+    steps:
+      - checkout: self
+
+      - task: NodeTool@0
+        displayName: Use Node $(nodeVersion)
+        inputs:
+          versionSpec: '$(nodeVersion)'
+
+      - script: |
+          cd platform/frontend
+          npm ci
+        displayName: Install frontend dependencies (npm ci)
+
+      - script: |
+          cd platform/frontend
+          npm run typecheck
+        displayName: Typecheck (tsc --noEmit)
+
+      - script: |
+          cd platform/frontend
+          npm run lint
+        displayName: Lint (next lint)
+
+      - script: |
+          cd platform/frontend
+          npm run build
+        displayName: Build (next build)
+
+      - publish: platform/frontend/.next
+        artifact: frontend-build
+        displayName: Publish frontend build

@@ -1,0 +1,28 @@
+// main.bicepparam.example — DEV profile (minimum cost).
+// Copy to main.bicepparam and fill in the secure values at deploy time:
+//   cp infra/azure/main.bicepparam.example infra/azure/main.bicepparam
+//   az deployment sub create --location eastus \
+//     --template-file infra/azure/main.bicep \
+//     --parameters infra/azure/main.bicepparam \
+//     --parameters postgresAdminPassword="<from Key Vault>"
+// Never commit a filled-in main.bicepparam containing a real password;
+// the secure params are deliberately NOT set here.
+using './main.bicep'
+
+param environmentName = 'dev'
+param location = 'eastus'
+
+param deployAppService = true
+param deployFunctions = false
+param deployAks = false
+param deployMl = false
+param deployEventDriven = false
+param deployCosmos = false
+param deployAzureSql = false
+
+param appServiceSkuName = 'B1'
+param appServiceSkuTier = 'Basic'
+param searchSku = 'basic'
+param openAiSkuName = 'S0'
+param postgresSkuName = 'Standard_B1ms'
+param postgresSkuTier = 'Burstable'
